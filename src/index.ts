@@ -1,7 +1,4 @@
-import * as crypto from "node:crypto";
-import { KeyObject } from "node:crypto";
-import { Buffer } from "node:buffer";
-import { JsonRpcResponse } from "./typing/rpc.types";
+import { createPrivateKey, randomUUID, sign, KeyObject } from "node:crypto";
 
 import {
     ChangellyResponse,
@@ -32,36 +29,25 @@ export class Changelly {
 
     constructor(apiKey: string, privKey: string) {
         this.apiKey = apiKey;
-        this.privKey = crypto.createPrivateKey({
+        this.privKey = createPrivateKey({
             key: Buffer.from(privKey, "hex"),
             format: "der",
             type: "pkcs8",
         });
     }
 
-    private _id(): string {
-        return crypto.randomUUID();
-    }
-
     private _sign(message: object): string {
-        // @ts-ignore
-        return crypto
-            .sign("sha256", Buffer.from(JSON.stringify(message)), {
-                // @ts-ignore
-                key: this.privKey,
-                type: "pkcs8",
-                format: "der",
-            })
+        return sign("sha256", Buffer.from(JSON.stringify(message)), this.privKey)
             .toString("base64");
     }
 
     private async _request(
         method: string,
         params: any,
-    ): Promise<any | JsonRpcResponse> {
+    ): Promise<any> {
         const message = {
             jsonrpc: "2.0",
-            id: this._id(),
+            id: randomUUID(),
             method: method,
             params: params,
         };
@@ -133,6 +119,7 @@ export class Changelly {
         return this._request("getPairsParams", params);
     }
 
+    /** @deprecated Use getPairsParams instead. */
     public async getMinAmount(
         from: string,
         to: string,
