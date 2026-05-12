@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import * as process from "node:process";
 import crypto from "node:crypto";
-import axios from "axios";
 import { expect } from "chai";
 import { Changelly } from "../src";
 import "dotenv/config";
 
-const originalAxiosPost = axios.post;
+const originalFetch = globalThis.fetch;
 const originalConsoleWarn = console.warn;
+
+const makeJsonResponse = (data: unknown, status = 200): Response =>
+    ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => data,
+    }) as Response;
 
 const generateKeys = () => {
     const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
         modulusLength: 2048,
-        publicKeyEncoding: {
-            type: "pkcs1",
-            format: "der",
-        },
-        privateKeyEncoding: {
-            type: "pkcs8",
-            format: "der",
-        },
+        publicKeyEncoding: { type: "pkcs1", format: "der" },
+        privateKeyEncoding: { type: "pkcs8", format: "der" },
     });
 
     return {
@@ -35,16 +35,14 @@ const createClient = () => {
     return new Changelly(keys.apiBase64, keys.privateKey);
 };
 
-const stubAxiosPost = (
-    implementation: typeof axios.post,
-) => {
-    (axios.post as typeof axios.post) = implementation;
+const stubFetch = (implementation: typeof globalThis.fetch) => {
+    globalThis.fetch = implementation;
 };
 
 describe("static methods check", () => {
     it("returns the expected agreement message", () => {
         expect(Changelly.agreeWithKycMessage()).to.equal(
-            "Exchange services provided by Changelly. By clicking “Accept”, I acknowledge and understand that my transaction may trigger AML/KYC verification according to Changelly AML/KYC”",
+            "Exchange services provided by Changelly. By clicking \u201cAccept\u201d, I acknowledge and understand that my transaction may trigger AML/KYC verification according to Changelly AML/KYC\u201d",
         );
     });
 
@@ -57,7 +55,7 @@ describe("static methods check", () => {
 
 describe("unit tests", () => {
     afterEach(() => {
-        axios.post = originalAxiosPost;
+        globalThis.fetch = originalFetch;
         console.warn = originalConsoleWarn;
     });
 
@@ -67,37 +65,33 @@ describe("unit tests", () => {
 
     it("rejects empty pair arrays before making a request", async () => {
         const client = createClient();
-        let postCalled = false;
+        let fetchCalled = false;
 
-        stubAxiosPost((async () => {
-            postCalled = true;
+        stubFetch(async () => {
+            fetchCalled = true;
 
-            return { data: { result: [] } } as any;
-        }) as typeof axios.post);
+            return makeJsonResponse({ result: [] });
+        });
 
         await assert.rejects(client.getPairsParams([]), /Pairs empty/);
         await assert.rejects(client.getFixRate([]), /Pairs empty/);
         await assert.rejects(client.getFixRateForAmount([]), /Pairs empty/);
-        expect(postCalled).to.equal(false);
+        expect(fetchCalled).to.equal(false);
     });
 
     it("builds a signed JSON-RPC request and returns the result", async () => {
         const client = createClient();
         let capturedUrl = "";
         let capturedBody: any;
-        let capturedConfig: any;
+        let capturedHeaders: Record<string, string> = {};
 
-        stubAxiosPost((async (url, body, config) => {
+        stubFetch(async (url, init) => {
             capturedUrl = String(url);
-            capturedBody = body;
-            capturedConfig = config;
+            capturedBody = JSON.parse(String(init?.body));
+            capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
 
-            return {
-                data: {
-                    result: ["btc", "eth"],
-                },
-            } as any;
-        }) as typeof axios.post);
+            return makeJsonResponse({ result: ["btc", "eth"] });
+        });
 
         const result = await client.getCurrencies();
 
@@ -106,10 +100,12 @@ describe("unit tests", () => {
         expect(capturedBody.jsonrpc).to.equal(Changelly.version);
         expect(capturedBody.method).to.equal("getCurrencies");
         expect(capturedBody.params).to.deep.equal({});
-        expect(capturedBody.id).to.match(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
-        expect(capturedConfig.headers["Content-Type"]).to.equal("application/json");
-        expect(capturedConfig.headers["X-Api-Key"]).to.be.a("string").and.not.empty;
-        expect(capturedConfig.headers["X-Api-Signature"]).to.be.a("string").and.not.empty;
+        expect(capturedBody.id).to.match(
+            /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i,
+        );
+        expect(capturedHeaders["Content-Type"]).to.equal("application/json");
+        expect(capturedHeaders["X-Api-Key"]).to.be.a("string").and.not.empty;
+        expect(capturedHeaders["X-Api-Signature"]).to.be.a("string").and.not.empty;
     });
 
     it("maps wrapper methods to the expected RPC method names and params", async () => {
@@ -117,57 +113,33 @@ describe("unit tests", () => {
         const calls: Array<{ method: string; params: unknown }> = [];
         const queue: unknown[] = [];
 
-        stubAxiosPost((async (_url, body) => {
-            calls.push({
-                method: (body as any).method,
-                params: (body as any).params,
-            });
+        stubFetch(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
 
-            return {
-                data: {
-                    result: queue.shift(),
-                },
-            } as any;
-        }) as typeof axios.post);
+            calls.push({ method: body.method, params: body.params });
+
+            return makeJsonResponse({ result: queue.shift() });
+        });
 
         const createTransactionParams = {
-            from: "btc",
-            to: "eth",
-            address: "0xabc",
-            extraId: "memo-1",
-            amountFrom: "0.1",
+            from: "btc", to: "eth", address: "0xabc", extraId: "memo-1", amountFrom: "0.1",
         };
         const createFixTransactionParams = {
-            from: "btc",
-            to: "eth",
-            address: "0xabc",
-            amountFrom: "0.1",
-            rateId: "rate-1",
-            refundAddress: "bc1refund",
+            from: "btc", to: "eth", address: "0xabc", amountFrom: "0.1", rateId: "rate-1", refundAddress: "bc1refund",
         };
         const pairParams = [{ from: "btc", to: "eth" }];
         const exchangeAmountParams = [{ from: "btc", to: "eth", amountFrom: "1" }];
         const searchTransactionsParams = { id: ["tx-1"], status: ["finished"] };
 
         queue.push(
-            { id: "tx-1" },
-            { id: "fixed-1" },
-            ["btc", "eth"],
-            [{ ticker: "btc" }],
-            [{ from: "btc", to: "eth" }],
-            "0.001",
-            [{ amountTo: "12" }],
-            [{ id: "tx-1" }],
-            "finished",
-            [{ id: "rate-1" }],
-            [{ id: "rate-2" }],
+            { id: "tx-1" }, { id: "fixed-1" }, ["btc", "eth"], [{ ticker: "btc" }],
+            [{ from: "btc", to: "eth" }], "0.001", [{ amountTo: "12" }],
+            [{ id: "tx-1" }], "finished", [{ id: "rate-1" }], [{ id: "rate-2" }],
             { result: true, message: "ok" },
         );
 
         const warned: string[] = [];
-        console.warn = ((message?: unknown) => {
-            warned.push(String(message));
-        }) as typeof console.warn;
+        console.warn = ((message?: unknown) => warned.push(String(message))) as typeof console.warn;
 
         await client.createTransaction(createTransactionParams as any);
         await client.createFixTransaction(createFixTransactionParams as any);
@@ -203,36 +175,36 @@ describe("unit tests", () => {
         const client = createClient();
         const apiError = { code: 123, message: "Bad request" };
 
-        stubAxiosPost((async () => {
-            return {
-                data: {
-                    error: apiError,
-                },
-            } as any;
-        }) as typeof axios.post);
+        stubFetch(async () => makeJsonResponse({ error: apiError }));
 
         await assert.rejects(client.getCurrencies(), error => error === apiError);
     });
 
-    it("rejects axios transport errors using the message", async () => {
+    it("rejects HTTP non-2xx responses with the status code", async () => {
         const client = createClient();
 
-        stubAxiosPost((async () => {
-            const error = new Error("socket hang up");
-            (error as Error & { isAxiosError: boolean }).isAxiosError = true;
-            throw error;
-        }) as typeof axios.post);
+        stubFetch(async () => makeJsonResponse({}, 503));
 
-        await assert.rejects(client.getCurrencies(), /socket hang up/);
+        await assert.rejects(client.getCurrencies(), /HTTP 503/);
     });
 
-    it("rejects non-axios errors as-is", async () => {
+    it("rejects network-level TypeError using the message string", async () => {
+        const client = createClient();
+
+        stubFetch(async () => {
+            throw new TypeError("fetch failed");
+        });
+
+        await assert.rejects(client.getCurrencies(), /fetch failed/);
+    });
+
+    it("rethrows non-TypeError fetch errors as-is", async () => {
         const client = createClient();
         const error = new Error("unexpected failure");
 
-        stubAxiosPost((async () => {
+        stubFetch(async () => {
             throw error;
-        }) as typeof axios.post);
+        });
 
         await assert.rejects(client.getCurrencies(), thrown => thrown === error);
     });

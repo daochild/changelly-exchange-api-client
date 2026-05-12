@@ -1,7 +1,6 @@
 import * as crypto from "node:crypto";
 import { KeyObject } from "node:crypto";
 import { Buffer } from "node:buffer";
-import axios, { AxiosResponse } from "axios";
 import { JsonRpcResponse } from "./typing/rpc.types";
 
 import {
@@ -34,7 +33,7 @@ export class Changelly {
     constructor(apiKey: string, privKey: string) {
         this.apiKey = apiKey;
         this.privKey = crypto.createPrivateKey({
-            key: Buffer.from(privKey, 'hex'),
+            key: Buffer.from(privKey, "hex"),
             format: "der",
             type: "pkcs8",
         });
@@ -73,32 +72,34 @@ export class Changelly {
             method: method,
             params: params,
         };
-        const axiosConfig = {
-            headers: {
-                "Content-Type": "application/json",
-                "X-Api-Key": this.apiKey,
-                "X-Api-Signature": this._sign(message),
-            },
-        };
 
-        return new Promise((resolve, reject) => {
-            axios
-                .post(Changelly.url, message, axiosConfig)
-                .then((response: AxiosResponse) => {
-                    if (response.data.error) {
-                        reject(response.data.error);
-                    } else {
-                        resolve(response.data.result);
-                    }
-                })
-                .catch((error: any) => {
-                    if (axios.isAxiosError(error)) {
-                        reject(error.message);
-                    } else {
-                        reject(error);
-                    }
-                });
-        });
+        let response: Response;
+
+        try {
+            response = await fetch(Changelly.url, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Api-Key": this.apiKey,
+                    "X-Api-Signature": this._sign(message),
+                },
+                body: JSON.stringify(message),
+            });
+        } catch (error: unknown) {
+            throw error instanceof TypeError ? error.message : error;
+        }
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (data.error) {
+            throw data.error;
+        }
+
+        return data.result;
     }
 
     public static agreeWithKycMessage = function (): string {
