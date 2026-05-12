@@ -1,0 +1,20 @@
+{
+    "jsonrpc": "2.0",
+    "id": "test",
+    "error": {
+        "code": -32602,
+        "message": "Invalid amount for pair btc->ltc. Maximum amount is 1.02533854 btc",
+        "data": {
+            "limits": {
+                "max": {
+                    "from": "1.02533854",
+                    "to": "1300.00000000"
+                },
+                "min": {
+                    "from": "0.00113160",
+                    "to": "1.43472023"
+                }
+            }
+        }
+    }
+}

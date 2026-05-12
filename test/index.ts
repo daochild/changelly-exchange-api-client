@@ -4,6 +4,8 @@ import crypto from "node:crypto";
 import { expect } from "chai";
 import { Changelly } from "../src";
 import "dotenv/config";
+import successResponse from "./http/success-example-response.json";
+import errorResponse from "./http/error-example-response.json";
 
 const originalFetch = globalThis.fetch;
 const originalConsoleWarn = console.warn;
@@ -207,6 +209,31 @@ describe("unit tests", () => {
         });
 
         await assert.rejects(client.getCurrencies(), thrown => thrown === error);
+    });
+
+    it("resolves with result from a real success response fixture", async () => {
+        const client = createClient();
+
+        stubFetch(async () => makeJsonResponse(successResponse));
+
+        const result = await client.getStatus("test");
+
+        expect(result).to.equal(successResponse.result);
+    });
+
+    it("rejects with the full error object from a real error response fixture", async () => {
+        const client = createClient();
+
+        stubFetch(async () => makeJsonResponse(errorResponse));
+
+        await assert.rejects(client.getCurrencies(), (err: typeof errorResponse.error) => {
+            expect(err).to.deep.equal(errorResponse.error);
+            expect(err.code).to.equal(-32602);
+            expect(err.message).to.include("Maximum amount");
+            expect(err.data.limits.max.from).to.equal("1.02533854");
+
+            return true;
+        });
     });
 });
 

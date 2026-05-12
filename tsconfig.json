@@ -12,6 +12,7 @@
         "outDir": "dist",
         "declaration": true,
         "baseUrl": ".",
+        "resolveJsonModule": true,
         "types":  ["node", "mocha", "chai"],
         "lib": [ "esnext", "dom", "es6", "es5", "es2020", "es2022"]
     },
